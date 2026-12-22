@@ -171,6 +171,84 @@ def test_prefix(
     assert json.loads(captured.out) == gitlab_with_prefix
 
 
+@pytest.mark.parametrize(
+    ("prefix_args", "expected_path"),
+    [
+        ([], "webapp/pyright_diagnostic_probe.py"),
+        (["--prefix", "backend"], "backend/webapp/pyright_diagnostic_probe.py"),
+    ],
+)
+def test_absolute_path_in_working_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    tmp_path: Path,
+    prefix_args: list[str],
+    expected_path: str,
+) -> None:
+    """Test absolute repo path and zero-based range conversion."""
+    monkeypatch.chdir(tmp_path)
+    diagnostic_file = tmp_path / "webapp" / "pyright_diagnostic_probe.py"
+    pyright = {
+        "generalDiagnostics": [
+            {
+                "file": str(diagnostic_file),
+                "severity": "error",
+                "message": "Test error",
+                "rule": "reportGeneralTypeIssues",
+                "range": {
+                    "start": {"line": 2, "character": 20},
+                    "end": {"line": 2, "character": 27},
+                },
+            }
+        ]
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(pyright)))
+    monkeypatch.setattr("sys.argv", ["pyright_to_gitlab.py", *prefix_args])
+    cli()
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert len(result) == 1
+    assert result[0]["location"] == {
+        "path": expected_path,
+        "positions": {
+            "begin": {"line": 3, "column": 21},
+            "end": {"line": 3, "column": 28},
+        },
+    }
+
+
+def test_absolute_path_outside_working_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    tmp_path: Path,
+) -> None:
+    """Test absolute path outside the working directory is left unchanged."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    external_file = tmp_path / "external" / "module.py"
+    pyright = {
+        "generalDiagnostics": [
+            {
+                "file": str(external_file),
+                "severity": "error",
+                "message": "Test error",
+                "rule": "testRule",
+                "range": {
+                    "start": {"line": 0, "character": 0},
+                    "end": {"line": 0, "character": 5},
+                },
+            }
+        ]
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(pyright)))
+    monkeypatch.setattr("sys.argv", ["pyright_to_gitlab.py"])
+    cli()
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert result[0]["location"]["path"] == str(external_file)
+
+
 def test_zero_based_positions(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
 ) -> None:
