@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import sys
@@ -79,8 +80,9 @@ class GitlabIssue(TypedDict):
 def _pyright_to_gitlab(input_: str, prefix: str = "") -> str:
     """Convert pyright.json output to GitLab Code Quality report format.
 
-    Line numbers from Pyright are passed through unchanged (0-based per LSP spec).
-    GitLab expects the same format, so no conversion is needed.
+    Pyright emits zero-based LSP positions and can emit absolute file paths.
+    GitLab expects one-based positions and repository-relative paths. Absolute
+    paths inside the current working directory are made relative to it.
 
     :arg prefix: A path to prepend to each file path in the output.
         This is useful if the application is in a subdirectory of the repository.
@@ -113,31 +115,51 @@ def _pyright_to_gitlab(input_: str, prefix: str = "") -> str:
         err_msg = "Input must be a JSON object"
         raise TypeError(err_msg)
 
+    cwd = Path.cwd()
     return json.dumps(
         [
-            _pyright_issue_to_gitlab(issue, prefix)
+            _pyright_issue_to_gitlab(issue, prefix, cwd)
             for issue in data.get("generalDiagnostics", [])
         ],
         indent=2,
     )
 
 
-def _pyright_issue_to_gitlab(issue: PyrightIssue, prefix: str) -> GitlabIssue:
+def _normalize_path(file_path: str, cwd: Path, prefix: str) -> str:
+    """Make absolute paths inside the working directory relative to it.
+
+    Relative paths and absolute paths outside the working directory are kept
+    as provided. The configured prefix is prepended to the resulting path.
+    """
+    path = Path(file_path)
+    if path.is_absolute():
+        with contextlib.suppress(ValueError):
+            file_path = path.relative_to(cwd).as_posix()
+    return f"{prefix}{file_path}"
+
+
+def _pyright_issue_to_gitlab(
+    issue: PyrightIssue, prefix: str, cwd: Path
+) -> GitlabIssue:
     """Convert a single issue to gitlab.
 
     Uses defensive .get() with defaults to handle missing optional fields.
     File path defaults to '<anonymous>' and missing rule to 'unknown'.
+    Pyright positions are zero-based; missing position fields default to 0,
+    which converts to GitLab line 1 and column 1.
 
     :param issue: A pyright single issue.
     :param prefix: The path prefix.
+    :param cwd: Working directory used as the base for absolute file paths.
     :returns: A gitlab single issue.
     """
     range_ = issue.get("range", {})
     start, end = (range_.get("start", {}), range_.get("end", {}))
     rule = "pyright: " + issue.get("rule", "unknown")
+    file_path = issue.get("file", "<anonymous>")
     # Hash input must contain file, location and rule to generate a unique fingerprint.
     # (This takes advantage of stable dict order).
-    fingerprint = f"{issue.get('file', '<anonymous>')}--{range_}--{rule}"
+    fingerprint = f"{file_path}--{range_}--{rule}"
 
     return GitlabIssue(
         description=issue.get("message", ""),
@@ -147,13 +169,15 @@ def _pyright_issue_to_gitlab(issue: PyrightIssue, prefix: str) -> GitlabIssue:
         fingerprint=_hash(fingerprint),
         check_name=rule,
         location=GitlabIssueLocation(
-            path=f"{prefix}{issue.get('file', '<anonymous>')}",
+            path=_normalize_path(file_path, cwd, prefix),
             positions=GitlabIssuePositions(
                 begin=GitlabIssuePositionLocation(
-                    line=start.get("line", 0), column=start.get("character", 0)
+                    line=start.get("line", 0) + 1,
+                    column=start.get("character", 0) + 1,
                 ),
                 end=GitlabIssuePositionLocation(
-                    line=end.get("line", 0), column=end.get("character", 0)
+                    line=end.get("line", 0) + 1,
+                    column=end.get("character", 0) + 1,
                 ),
             ),
         ),

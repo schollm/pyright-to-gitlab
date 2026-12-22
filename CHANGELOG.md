@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Upcoming]
 ### Added
 - Hashbang (#!) support for script to enable direct execution on Unix-like systems.
+### Fixed
+- Convert Pyright's zero-based line and character positions to GitLab's one-based positions.
+- Convert absolute diagnostic file paths inside the working directory to repository-relative paths.
 
 ## [1.3.2] - 2026-04-09
 ### Added

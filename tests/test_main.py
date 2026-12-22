@@ -54,8 +54,8 @@ GITLAB = [
         "location": {
             "path": "test1.py",
             "positions": {
-                "begin": {"column": 27, "line": 101},
-                "end": {"column": 35, "line": 101},
+                "begin": {"column": 28, "line": 102},
+                "end": {"column": 36, "line": 102},
             },
         },
         "severity": "major",
@@ -67,8 +67,8 @@ GITLAB = [
         "location": {
             "path": "test2.py",
             "positions": {
-                "begin": {"column": 18, "line": 130},
-                "end": {"column": 24, "line": 130},
+                "begin": {"column": 19, "line": 131},
+                "end": {"column": 25, "line": 131},
             },
         },
         "severity": "major",
@@ -169,6 +169,113 @@ def test_prefix(
         for issue in gitlab
     ]
     assert json.loads(captured.out) == gitlab_with_prefix
+
+
+@pytest.mark.parametrize(
+    ("prefix_args", "expected_path"),
+    [
+        ([], "webapp/pyright_diagnostic_probe.py"),
+        (["--prefix", "backend"], "backend/webapp/pyright_diagnostic_probe.py"),
+    ],
+)
+def test_absolute_path_in_working_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    tmp_path: Path,
+    prefix_args: list[str],
+    expected_path: str,
+) -> None:
+    """Test absolute repo path and zero-based range conversion."""
+    monkeypatch.chdir(tmp_path)
+    diagnostic_file = tmp_path / "webapp" / "pyright_diagnostic_probe.py"
+    pyright = {
+        "generalDiagnostics": [
+            {
+                "file": str(diagnostic_file),
+                "severity": "error",
+                "message": "Test error",
+                "rule": "reportGeneralTypeIssues",
+                "range": {
+                    "start": {"line": 2, "character": 20},
+                    "end": {"line": 2, "character": 27},
+                },
+            }
+        ]
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(pyright)))
+    monkeypatch.setattr("sys.argv", ["pyright_to_gitlab.py", *prefix_args])
+    cli()
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert len(result) == 1
+    assert result[0]["location"] == {
+        "path": expected_path,
+        "positions": {
+            "begin": {"line": 3, "column": 21},
+            "end": {"line": 3, "column": 28},
+        },
+    }
+
+
+def test_absolute_path_outside_working_directory(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture,
+    tmp_path: Path,
+) -> None:
+    """Test absolute path outside the working directory is left unchanged."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    monkeypatch.chdir(repo)
+    external_file = tmp_path / "external" / "module.py"
+    pyright = {
+        "generalDiagnostics": [
+            {
+                "file": str(external_file),
+                "severity": "error",
+                "message": "Test error",
+                "rule": "testRule",
+                "range": {
+                    "start": {"line": 0, "character": 0},
+                    "end": {"line": 0, "character": 5},
+                },
+            }
+        ]
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(pyright)))
+    monkeypatch.setattr("sys.argv", ["pyright_to_gitlab.py"])
+    cli()
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert result[0]["location"]["path"] == str(external_file)
+
+
+def test_zero_based_positions(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture
+) -> None:
+    """Test zero-based line and character 0 convert to GitLab 1."""
+    pyright = {
+        "generalDiagnostics": [
+            {
+                "file": "test.py",
+                "severity": "error",
+                "message": "Test error",
+                "rule": "testRule",
+                "range": {
+                    "start": {"line": 0, "character": 0},
+                    "end": {"line": 0, "character": 5},
+                },
+            }
+        ]
+    }
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(pyright)))
+    monkeypatch.setattr("sys.argv", ["pyright_to_gitlab.py"])
+    cli()
+    captured = capsys.readouterr()
+    result = json.loads(captured.out)
+    assert result[0]["location"]["positions"] == {
+        "begin": {"line": 1, "column": 1},
+        "end": {"line": 1, "column": 6},
+    }
 
 
 def test_malformed_json(
@@ -308,10 +415,10 @@ def test_missing_range_field(
     captured = capsys.readouterr()
     result = json.loads(captured.out)
     assert len(result) == 1
-    assert result[0]["location"]["positions"]["begin"]["line"] == 0
-    assert result[0]["location"]["positions"]["begin"]["column"] == 0
-    assert result[0]["location"]["positions"]["end"]["line"] == 0
-    assert result[0]["location"]["positions"]["end"]["column"] == 0
+    assert result[0]["location"]["positions"]["begin"]["line"] == 1
+    assert result[0]["location"]["positions"]["begin"]["column"] == 1
+    assert result[0]["location"]["positions"]["end"]["line"] == 1
+    assert result[0]["location"]["positions"]["end"]["column"] == 1
 
 
 def test_missing_start_in_range(
@@ -339,8 +446,8 @@ def test_missing_start_in_range(
     result = json.loads(captured.out)
     assert len(result) == 1
     assert result[0]["location"]["positions"] == {
-        "begin": {"line": 0, "column": 0},
-        "end": {"line": 10, "column": 20},
+        "begin": {"line": 1, "column": 1},
+        "end": {"line": 11, "column": 21},
     }
 
 
@@ -369,8 +476,8 @@ def test_missing_end_in_range(
     result = json.loads(captured.out)
     assert len(result) == 1
     assert result[0]["location"]["positions"] == {
-        "begin": {"line": 5, "column": 10},
-        "end": {"line": 0, "column": 0},
+        "begin": {"line": 6, "column": 11},
+        "end": {"line": 1, "column": 1},
     }
 
 
@@ -399,8 +506,8 @@ def test_missing_line_in_start(
     result = json.loads(captured.out)
     assert len(result) == 1
     assert result[0]["location"]["positions"] == {
-        "begin": {"line": 0, "column": 10},
-        "end": {"line": 10, "column": 20},
+        "begin": {"line": 1, "column": 11},
+        "end": {"line": 11, "column": 21},
     }
 
 
@@ -431,7 +538,7 @@ def test_missing_character_in_end(
     captured = capsys.readouterr()
     result = json.loads(captured.out)
     assert len(result) == 1
-    assert result[0]["location"]["positions"]["end"] == {"line": 10, "column": 0}
+    assert result[0]["location"]["positions"]["end"] == {"line": 11, "column": 1}
 
 
 def test_missing_file_field(
@@ -511,8 +618,8 @@ def test_completely_empty_issue(
             "location": {
                 "path": "<anonymous>",
                 "positions": {
-                    "begin": {"line": 0, "column": 0},
-                    "end": {"line": 0, "column": 0},
+                    "begin": {"line": 1, "column": 1},
+                    "end": {"line": 1, "column": 1},
                 },
             },
         }
