@@ -79,6 +79,11 @@ Run as a module:
 pyright . --outputjson | python -m pyright_to_gitlab > code-quality.json
 ```
 
+### Paths and positions
+Pyright reports zero-based line and character positions. The converter adds 1 to
+line and column numbers for GitLab, which expects one-based positions. Missing
+position fields default to line 1 and column 1.
+
 ### Custom path prefix
 The `--prefix` option adds a custom prefix path to the file paths in the output. This is
 useful for mono-repos, where the paths in the pyright output are not the repository root.

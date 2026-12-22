@@ -79,8 +79,8 @@ class GitlabIssue(TypedDict):
 def _pyright_to_gitlab(input_: str, prefix: str = "") -> str:
     """Convert pyright.json output to GitLab Code Quality report format.
 
-    Line numbers from Pyright are passed through unchanged (0-based per LSP spec).
-    GitLab expects the same format, so no conversion is needed.
+    Pyright emits zero-based LSP positions.
+    GitLab expects one-based positions.
 
     :arg prefix: A path to prepend to each file path in the output.
         This is useful if the application is in a subdirectory of the repository.
@@ -127,6 +127,8 @@ def _pyright_issue_to_gitlab(issue: PyrightIssue, prefix: str) -> GitlabIssue:
 
     Uses defensive .get() with defaults to handle missing optional fields.
     File path defaults to '<anonymous>' and missing rule to 'unknown'.
+    Pyright positions are zero-based; missing position fields default to 0,
+    which converts to GitLab line 1 and column 1.
 
     :param issue: A pyright single issue.
     :param prefix: The path prefix.
@@ -150,10 +152,12 @@ def _pyright_issue_to_gitlab(issue: PyrightIssue, prefix: str) -> GitlabIssue:
             path=f"{prefix}{issue.get('file', '<anonymous>')}",
             positions=GitlabIssuePositions(
                 begin=GitlabIssuePositionLocation(
-                    line=start.get("line", 0), column=start.get("character", 0)
+                    line=start.get("line", 0) + 1,
+                    column=start.get("character", 0) + 1,
                 ),
                 end=GitlabIssuePositionLocation(
-                    line=end.get("line", 0), column=end.get("character", 0)
+                    line=end.get("line", 0) + 1,
+                    column=end.get("character", 0) + 1,
                 ),
             ),
         ),
